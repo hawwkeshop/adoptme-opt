@@ -458,6 +458,24 @@ input[type=range]::-moz-range-track{background:transparent}
   box-shadow:0 30px 90px rgba(0,0,0,.7),0 1px 0 rgba(255,255,255,.05) inset;
 }
 .modal-card.wide{width:min(540px,100%)}
+.search-status{margin-top:9px;min-height:17px;font-size:12px;color:var(--muted)}
+.search-status.err{color:var(--err)}
+.user-results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:9px;max-height:260px;overflow-y:auto;padding:2px}
+.user-results:empty{display:none}
+.user-card{
+  display:flex;flex-direction:column;align-items:center;gap:7px;padding:10px 6px;min-width:0;
+  border-radius:14px;border:1px solid var(--line-soft);background:rgba(255,255,255,.025);
+  cursor:pointer;color:var(--ink);font:inherit;transition:.15s ease;
+}
+.user-card:hover{border-color:rgba(245,196,81,.4);background:rgba(245,196,81,.05)}
+.user-card.selected{border-color:var(--gold);background:rgba(245,196,81,.1);box-shadow:0 0 0 1px rgba(245,196,81,.35),0 8px 18px rgba(0,0,0,.25)}
+.user-card .uc-avatar{
+  width:58px;height:58px;border-radius:50%;overflow:hidden;flex:0 0 auto;
+  background:#e9edf3;display:flex;align-items:center;justify-content:center;
+  color:#55606e;font-weight:800;font-size:20px;
+}
+.user-card .uc-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.user-card .uc-name{font-size:12.5px;font-weight:700;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-close{
   position:absolute;right:13px;top:13px;width:32px;height:32px;border-radius:50%;
   display:inline-flex;align-items:center;justify-content:center;
@@ -817,14 +835,16 @@ input[type=range]::-moz-range-track{background:transparent}
     <button type="button" class="modal-close" id="loginClose" aria-label="Закрыть">✕</button>
     <h3 id="loginTitle">Войти</h3>
     <p class="modal-lead">Введи свой никнейм Roblox — заявка и выдача Bucks привяжутся к этому аккаунту. Пароль не нужен.</p>
-    <form id="loginForm" novalidate>
+    <form id="loginForm" novalidate autocomplete="off">
       <div class="field">
         <label for="loginInput">Никнейм Roblox</label>
-        <input id="loginInput" name="username" type="text" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="METADPS">
+        <input id="loginInput" name="username" type="text" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Начни вводить ник, например METADPS" aria-autocomplete="list" aria-controls="loginResults">
       </div>
+      <div class="search-status" id="loginSearchState" role="status" aria-live="polite"></div>
+      <div class="user-results" id="loginResults" role="listbox" aria-label="Найденные аккаунты Roblox"></div>
       <div class="modal-error" id="loginError" role="alert"></div>
       <div class="modal-actions">
-        <button type="submit" class="btn btn-light" id="loginSubmit">Войти</button>
+        <button type="submit" class="btn btn-light" id="loginSubmit" disabled>Войти</button>
       </div>
     </form>
     <p class="modal-note">Мы не запрашиваем пароль, e-mail и коды входа. Никнейм хранится только в вашем браузере и используется для заявки и выдачи Bucks.</p>
@@ -908,6 +928,14 @@ input[type=range]::-moz-range-track{background:transparent}
   var ORDER_ENDPOINT = "";          // сюда можно подключить приём заявок (POST JSON)
   var DEFAULT_NICK  = "METADPS";    // ник по умолчанию для входа
   var ROBLOX_AVATARS = { "metadps": "avatar-metadps.png" }; // аватарки для известных ников
+  // Поиск аккаунтов Roblox. Roblox API не отдаёт CORS-заголовки для сторонних сайтов,
+  // поэтому используется публичный поисковый endpoint (как на robuy.gg); при появлении
+  // своего бэкенда строку достаточно заменить на собственный прокси.
+  var SEARCH_API = "https://robuy.gg/api/accounts/search?noAvatars=false&keyword=";
+  var SEARCH_MIN_LEN = 3;
+  var FALLBACK_USERS = [
+    { id: 3918811086, name: "METADPS", displayName: "ParadoX", avatarUrl: "avatar-metadps.png" }
+  ];
 
   var USER_KEY = "hawwkeshop.user";
   var REQ_KEY  = "hawwkeshop.requests";
@@ -1093,11 +1121,130 @@ input[type=range]::-moz-range-track{background:transparent}
     m.addEventListener("click", function (e) { if (e.target === m) hideModal(m); });
   });
 
-  /* -------- вход -------- */
+  /* -------- вход (поиск по нику Roblox → выбор своего аккаунта → войти) -------- */
   var loginModal = $("loginModal");
   var loginInput = $("loginInput");
   var loginError = $("loginError");
   var loginSubmit = $("loginSubmit");
+  var loginResults = $("loginResults");
+  var loginSearchState = $("loginSearchState");
+  var selectedSearchUser = null;
+  var searchSeq = 0;
+  var searchTimer = null;
+
+  function setLoginBusy(busy) {
+    loginSubmit.disabled = busy || !selectedSearchUser;
+  }
+
+  function userCardAvatar(u) {
+    var av = document.createElement("span");
+    av.className = "uc-avatar";
+    var src = u.avatarUrl || ROBLOX_AVATARS[String(u.name || "").toLowerCase()] || "";
+    if (String(u.name || "").toLowerCase() === "metadps") src = ROBLOX_AVATARS["metadps"];
+    if (src) {
+      var img = document.createElement("img");
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.src = src;
+      img.onerror = function () { img.remove(); av.textContent = (u.name || "?").charAt(0).toUpperCase(); };
+      av.appendChild(img);
+    } else {
+      av.textContent = (u.name || "?").charAt(0).toUpperCase();
+    }
+    return av;
+  }
+
+  function selectSearchUser(u, card) {
+    selectedSearchUser = u;
+    Array.prototype.forEach.call(loginResults.querySelectorAll(".user-card"), function (c) {
+      var on = c === card;
+      c.classList.toggle("selected", on);
+      c.setAttribute("aria-selected", String(on));
+    });
+    loginError.textContent = "";
+    loginSubmit.disabled = false;
+  }
+
+  function renderLoginResults(list) {
+    loginResults.innerHTML = "";
+    selectedSearchUser = null;
+    loginSubmit.disabled = true;
+    list.forEach(function (u) {
+      if (!u || !u.name) return;
+      var card = document.createElement("button");
+      card.type = "button";
+      card.className = "user-card";
+      card.setAttribute("role", "option");
+      card.setAttribute("aria-selected", "false");
+      card.dataset.name = u.name;
+      card.appendChild(userCardAvatar(u));
+      var nm = document.createElement("span");
+      nm.className = "uc-name";
+      nm.textContent = u.name;
+      nm.title = u.displayName && u.displayName !== u.name ? (u.displayName + " (@" + u.name + ")") : u.name;
+      card.appendChild(nm);
+      card.addEventListener("click", function () { selectSearchUser(u, card); });
+      loginResults.appendChild(card);
+    });
+  }
+
+  function fallbackSearch(query) {
+    var q = query.toLowerCase();
+    return FALLBACK_USERS.filter(function (u) {
+      return u.name.toLowerCase().indexOf(q) === 0 || u.name.toLowerCase() === q;
+    });
+  }
+
+  async function runSearch(rawQuery) {
+    var query = String(rawQuery || "").trim().replace(/^@+/, "");
+    var seq = ++searchSeq;
+    selectedSearchUser = null;
+    loginSubmit.disabled = true;
+    loginResults.innerHTML = "";
+    loginError.textContent = "";
+    if (!query) {
+      loginSearchState.className = "search-status";
+      loginSearchState.textContent = "Начните вводить никнейм Roblox";
+      return;
+    }
+    if (query.length < SEARCH_MIN_LEN) {
+      loginSearchState.className = "search-status";
+      loginSearchState.textContent = "Введите минимум " + SEARCH_MIN_LEN + " символа";
+      return;
+    }
+    loginSearchState.className = "search-status";
+    loginSearchState.textContent = "Ищем аккаунты Roblox...";
+    try {
+      var res = await fetch(SEARCH_API + encodeURIComponent(query));
+      if (!res.ok) throw new Error("http " + res.status);
+      var data = await res.json();
+      if (seq !== searchSeq) return;
+      var list = Array.isArray(data) ? data.slice(0, 9) : [];
+      if (!list.length) {
+        var fb0 = fallbackSearch(query);
+        if (fb0.length) { list = fb0; }
+        else {
+          loginSearchState.className = "search-status";
+          loginSearchState.textContent = "Никого не нашли — проверьте написание ника";
+          return;
+        }
+      }
+      renderLoginResults(list);
+      loginSearchState.className = "search-status";
+      loginSearchState.textContent = "Найдено: " + list.length + " — выберите свой аккаунт";
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      var fb = fallbackSearch(query);
+      if (fb.length) {
+        renderLoginResults(fb);
+        loginSearchState.className = "search-status";
+        loginSearchState.textContent = "Выберите свой аккаунт";
+      } else {
+        loginSearchState.className = "search-status err";
+        loginSearchState.textContent = "Не удалось выполнить поиск. Попробуйте ещё раз.";
+      }
+    }
+  }
 
   function openLogin(after) {
     pendingAfterLogin = (typeof after === "function") ? after : null;
@@ -1105,12 +1252,20 @@ input[type=range]::-moz-range-track{background:transparent}
     if (!loginInput.value.trim()) loginInput.value = lastNick();
     showModal(loginModal);
     setTimeout(function () { loginInput.focus(); loginInput.select(); }, 40);
+    runSearch(loginInput.value);
   }
   function closeLogin() {
+    clearTimeout(searchTimer);
     hideModal(loginModal);
     pendingAfterLogin = null;
     loginError.textContent = "";
   }
+
+  loginInput.addEventListener("input", function () {
+    clearTimeout(searchTimer);
+    var val = loginInput.value;
+    searchTimer = setTimeout(function () { runSearch(val); }, 280);
+  });
 
   $("loginBtn").addEventListener("click", function () { openLogin(); });
   $("finalLoginBtn").addEventListener("click", function () {
@@ -1123,34 +1278,26 @@ input[type=range]::-moz-range-track{background:transparent}
   });
   $("loginClose").addEventListener("click", closeLogin);
 
-  function setLoginBusy(busy) {
-    loginSubmit.disabled = busy;
-    loginSubmit.textContent = busy ? "Проверяем..." : "Войти";
-  }
-
-  function validateRobloxNickname(raw) {
-    var name = String(raw || "").trim().replace(/^@+/, "");
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) {
-      return { error: "Никнейм Roblox: 3–20 символов, латиница, цифры и подчёркивание." };
-    }
-    var avatar = ROBLOX_AVATARS[name.toLowerCase()] || "";
-    return { user: { name: name, displayName: name, id: null, avatar: avatar } };
-  }
-
   $("loginForm").addEventListener("submit", function (e) {
     e.preventDefault();
     loginError.textContent = "";
-    setLoginBusy(true);
-    var result = validateRobloxNickname(loginInput.value);
-    setLoginBusy(false);
-    if (result.error) { loginError.textContent = result.error; loginInput.focus(); return; }
-    saveLastNick(result.user.name);
-    setUser(result.user);
+    if (!selectedSearchUser) {
+      loginError.textContent = "Сначала выберите свой аккаунт из результатов поиска.";
+      return;
+    }
+    if (loginSubmit.disabled) return;
+    var picked = selectedSearchUser;
+    var avatar = picked.avatarUrl || ROBLOX_AVATARS[String(picked.name).toLowerCase()] || "";
+    if (String(picked.name).toLowerCase() === "metadps") avatar = ROBLOX_AVATARS["metadps"];
+    var logged = { name: picked.name, displayName: picked.displayName || picked.name, id: picked.id || null, avatar: avatar };
+    saveLastNick(logged.name);
+    setUser(logged);
+    clearTimeout(searchTimer);
     hideModal(loginModal);
     var cb = pendingAfterLogin;
     pendingAfterLogin = null;
-    toast("Вход выполнен: " + result.user.name);
-    if (cb) cb(result.user);
+    toast("Вход выполнен: " + logged.name);
+    if (cb) cb(logged);
   });
 
   /* -------- меню пользователя -------- */
