@@ -379,12 +379,14 @@ button{font:inherit;color:inherit}
   display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;position:relative;
   padding:16px 30px;border-top:1px solid rgba(245,196,81,.13);background:rgba(10,8,6,.25);font-size:16px;font-weight:700;color:var(--ink);
 }
-.stock-row span{font-weight:700;color:var(--ink)}
+.stock-row > span{font-weight:700;color:var(--ink)}
+.stock-right{display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}
 .stock-row b{
   font-weight:800;font-size:17px;
   background:linear-gradient(92deg,var(--gold-2),var(--gold) 60%,var(--gold-deep));
   -webkit-background-clip:text;background-clip:text;color:transparent;
 }
+.stock-row .stock-note{font-size:11.5px;font-weight:600;color:var(--muted);white-space:nowrap}
 
 .hero-info{
   width:min(760px,100%);margin:20px auto 0;padding:16px 20px;
@@ -488,6 +490,10 @@ button{font:inherit;color:inherit}
 .foot-bottom{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft);font-size:12.5px;color:var(--muted)}
 .foot-bottom a{color:var(--muted);text-decoration:underline;text-decoration-color:rgba(245,196,81,.3);text-underline-offset:2px}
 .foot-bottom a:hover{color:var(--gold-2)}
+.foot-ph{
+  display:inline;padding:1px 5px;border-radius:4px;color:var(--gold-2);
+  background:rgba(245,196,81,.1);border-bottom:1px dashed rgba(245,196,81,.5);font-weight:600;white-space:nowrap;
+}
 
 /* ---------- modals ---------- */
 .modal{
@@ -710,7 +716,10 @@ button{font:inherit;color:inherit}
 
         <div class="stock-row">
           <span>В наличии:</span>
-          <b id="stockValue">Запас обновляется ежедневно</b>
+          <div class="stock-right">
+            <b id="stockValue">13 604 697 Bucks</b>
+            <span class="stock-note">Запас обновляется ежедневно</span>
+          </div>
         </div>
       </div>
 
@@ -903,7 +912,8 @@ button{font:inherit;color:inherit}
       </nav>
     </div>
     <p>БаксБай не связан, не аффилирован и не является партнёром Uplift Games LLC и Roblox Corporation. Сервис не авторизован, не одобрен и не спонсируется Uplift Games LLC и Roblox Corporation. Все товарные знаки, названия игр и логотипы принадлежат их законным владельцам.</p>
-    <p style="margin-top:8px">Оформление заявки на сайте не является оплатой: детали заказа, оплата и выдача согласуются с менеджером после подтверждения заявки.</p>
+    <p style="margin-top:8px">Оформление заявки на сайте не является оплатой. После оформления заявки вам будут предоставлены реквизиты для оплаты через СБП. Выдача Bucks происходит автоматически после подтверждения платежа и выполнения условий передачи, описанных в FAQ.</p>
+    <p style="margin-top:8px">Самозанятый <span class="foot-ph">[ФИО]</span>, ИНН <span class="foot-ph">[12 цифр]</span> · <span class="foot-ph">[email/Telegram]</span></p>
     <div class="foot-bottom">
       <a href="offer.html">Публичная оферта</a>
       <span>© 2026 БаксБай</span>
@@ -1084,8 +1094,7 @@ button{font:inherit;color:inherit}
   }
 
   function renderStock() {
-    // Конкретную цифру не показываем, чтобы не обещать неизменный остаток.
-    stockValue.textContent = "Запас обновляется ежедневно";
+    stockValue.textContent = fmtInt(stock) + " Bucks";
   }
 
   function renderBuyState(price) {
